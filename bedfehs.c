@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <unistd.h>
 #include <X11/Xatom.h>
 #include <X11/keysym.h>
@@ -140,6 +141,7 @@ static void expose(const XEvent *e);
 static void focusin(const XEvent *e);
 static void fullscreen(const Arg *arg);
 static void exec_command(const char *cmd);
+static void changedir(const char *path);
 static void grabprefix(Window w);
 static Bool ismodifierkey(KeySym keysym);
 static void sendprefixkey(void);
@@ -1601,7 +1603,7 @@ showinfo(const Arg *arg)
 /* ---- popup overlay window (multi-line, bordered) ---- */
 
 static const char *commandnames[] = {
-	"abort", "banish", "colon", "commands", "curframe", "delete", "echo",
+	"abort", "banish", "colon", "chdir", "commands", "curframe", "delete", "echo",
 	"escape", "exchangedown", "exchangeleft", "exchangeright", "exchangeup",
 	"exec", "focus", "focusdown", "focusleft", "focuslast", "focusprev",
 	"focusright", "focusup", "fselect", "fullscreen", "help", "hsplit",
@@ -1849,8 +1851,7 @@ applycands(char *start)
 		lcp[j] = '\0';
 	}
 	if (ncand == 1) {
-		snprintf(start, room, "%s%s", lcp,
-		         (strlen(lcp) && lcp[strlen(lcp) - 1] == ' ') ? "" : " ");
+		snprintf(start, room, "%s", lcp);
 	} else if (strlen(lcp) > strlen(start)) {
 		snprintf(start, room, "%s", lcp);
 	} else {
@@ -1876,8 +1877,8 @@ inputcomplete(void)
 		n = getcompletions(action, word, lcp, sizeof(lcp));
 		if (n == 0)
 			return;
-		snprintf(word, sizeof(inputbuf) - (word - inputbuf), "%s%s",
-		         lcp, n == 1 ? " " : "");
+		snprintf(word, sizeof(inputbuf) - (word - inputbuf),  "%s",
+		         lcp);
 		return;
 	}
 
@@ -1901,14 +1902,21 @@ inputcomplete(void)
 			addcand(clients[i]->name, word);
 		}
 		applycands(word);
+	} else if (!strcmp(first, "chdir")) {
+		/* directory names */
+		n = getcompletions("directory", word, lcp, sizeof(lcp));
+		if (n == 0)
+			return;
+		snprintf(word, sizeof(inputbuf) - (word - inputbuf),  "%s",
+		         lcp);
 	} else if (!strcmp(first, "exec") || !strcmp(first, "verbexec")) {
 		/* shell command or file names */
 		action = (word == inputbuf + strlen(first) + 1) ? "command" : "file";
 		n = getcompletions(action, word, lcp, sizeof(lcp));
 		if (n == 0)
 			return;
-		snprintf(word, sizeof(inputbuf) - (word - inputbuf), "%s%s",
-		         lcp, n == 1 ? " " : "");
+		snprintf(word, sizeof(inputbuf) - (word - inputbuf),  "%s",
+		         lcp);
 	}
 }
 
@@ -2106,6 +2114,28 @@ keypress(const XEvent *e)
 	}
 }
 
+/* chdir <directory>: change tabbed's working directory so that subsequently
+ * spawned programs (terminals, shell commands) inherit it. */
+void
+changedir(const char *path)
+{
+	char buf[BUFSIZ];
+
+	if (!path || !*path) {
+		showmsg("usage: chdir <directory>");
+		return;
+	}
+	if (chdir(path) == -1) {
+		snprintf(buf, sizeof(buf), "chdir: %s: %s", path,
+		         strerror(errno));
+		showmsg(buf);
+		return;
+	}
+	if (!getcwd(buf, sizeof(buf)))
+		buf[0] = '\0';
+	showmsg(buf);
+}
+
 void
 exec_command(const char *cmd)
 {
@@ -2211,6 +2241,8 @@ exec_command(const char *cmd)
 			a.v = (char *[]){ "/bin/sh", "-c", arg, NULL };
 			spawn(&a);
 		}
+	} else if (!strcmp(name, "chdir")) {
+		changedir(arg);
 	} else if (!strcmp(name, "exec")) {
 		if (*arg)
 			shellspawn(arg);
